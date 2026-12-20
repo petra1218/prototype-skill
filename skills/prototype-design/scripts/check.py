@@ -23,6 +23,7 @@ from html.parser import HTMLParser
 SRC_NAME = "来源与决定.md"
 WORK_NAME = "工作记录.md"
 CHECK_NAME = "检查结果.md"
+SCENARIO_NAME = "场景表.md"
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
 
 CATEGORIES = ("必做", "默认执行")
@@ -320,6 +321,22 @@ def check_record(record_dir):
                  "把来源与决定开头的“当前版本”改成 v%d。" % work_v)
     elif work_v is not None and src["version"] is None:
         rep.hint("来源与决定没有写“当前版本”", "开头写一行“当前版本：v%d”，检查者据此知道核的是哪一版。" % work_v)
+    # 场景表
+    scenario_path = os.path.join(record_dir, SCENARIO_NAME)
+    if not os.path.isfile(scenario_path):
+        rep.fail("记录目录里没有场景表",
+                 "开工条件第二条：主场景走过了，动到的区域有线框。从 %s 复制模板，一行一步，每行挂原话。" % ASSETS)
+    else:
+        scenario = read_text(scenario_path)
+        steps = [line for line in scenario.splitlines()
+                 if re.match(r"^\|\s*\d+\s*\|", line.strip()) and re.sub(r"[|\d\s]", "", line)]
+        if not steps:
+            rep.fail("场景表里没有步骤", "主场景一行一步：谁、什么情况下、做什么、看到什么、据此定什么、落在哪一屏。")
+        else:
+            rep.ok("场景表 %d 步" % len(steps))
+        if "<路径>" in scenario or not re.search(r"线框在哪[：:]", scenario):
+            rep.hint("场景表里没有写线框在哪", "线框是做页面的输入，也是核对的基准。画好后在场景表末尾记下路径。")
+
     nxt = "v%d" % ((work_v or 0) + 1)
     rep.hint("下一版的版本号是 " + nxt, "输出新的一版时在“版本与改进说明”下加这一节，并同步到帮助角落。")
     return rep
@@ -557,11 +574,24 @@ def _selftest_data():
 """
     page2 = page.replace("</body>", '<div id="extra">新东西</div></body>')
     page_nohelp = page.replace('<aside data-proto="help">', "<aside>").replace("</details></aside>", "")
-    return work, source, page, page2, page_nohelp
+    scenario = """# 场景表：自测
+## 主场景
+| 步 | 谁 | 什么情况下 | 做什么 | 看到什么 | 据此定什么 | 落在现有系统哪一屏 | 依据 |
+|---|---|---|---|---|---|---|---|
+| 1 | 使用者 | 打开列表 | 看列表 | 只有最近 7 天 | 不用每次改时间 | 列表页 | Q2 |
+## 主路径之外
+| 情况 | 发生什么 | 看到什么 |
+|---|---|---|
+| 没有数据 | 显示空状态 | 一句说明和一个入口 |
+## 线框
+- 线框在哪：selftest://wireframe
+- 和用户对过的日期：2026-12-20
+"""
+    return work, source, page, page2, page_nohelp, scenario
 
 
 def selftest():
-    work, source, page, page2, page_nohelp = _selftest_data()
+    work, source, page, page2, page_nohelp, scenario = _selftest_data()
     tmp = tempfile.mkdtemp(prefix="prototype-design-selftest-")
     d = os.path.join(tmp, "record")
     os.makedirs(d)
@@ -574,6 +604,11 @@ def selftest():
 
     write(os.path.join("record", WORK_NAME), work)
     write(os.path.join("record", SRC_NAME), source)
+    write(os.path.join("record", SCENARIO_NAME), scenario)
+    no_scenario = os.path.join(tmp, "no_scenario")
+    os.makedirs(no_scenario)
+    write(os.path.join("no_scenario", WORK_NAME), work)
+    write(os.path.join("no_scenario", SRC_NAME), source)
     p1, p2, p3 = write("v1.html", page), write("v2.html", page2), write("nohelp.html", page_nohelp)
     bad_dir = os.path.join(tmp, "bad")
     os.makedirs(bad_dir)
@@ -589,6 +624,7 @@ def selftest():
             ("改版有清单外的变化", check_diff(p1, p2, d), 1),
             ("改版无变化", check_diff(p1, p1, d), 0),
             ("必做没有原话", check_record(bad_dir), 1),
+            ("缺场景表", check_record(no_scenario), 1),
             ("页面没有帮助角落", check_page(p3, d), 1),
             ("记录目录缺文件", check_record(os.path.join(tmp, "none")), 1),
             ("页面不存在", check_page(os.path.join(tmp, "nope.html"), d), 2),
