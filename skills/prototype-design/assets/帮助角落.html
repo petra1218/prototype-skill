@@ -1,0 +1,14 @@
+<!-- 帮助角落：原型里唯一允许的非功能元素。收版本号、这一版的改进说明、总体思路图的入口。 -->
+<!-- 版本号和条目从工作记录的“版本与改进说明”同步：版本号写在 data-proto="version" 里，每条改进说明带 data-entry="条目编号"。 -->
+<!-- 定位样式可按外观规则调整；三个 data-proto 标记和 data-entry 不要改，scripts/check.py 靠它们核对。 -->
+<aside class="proto-help" data-proto="help" style="position:fixed;right:12px;bottom:12px;max-width:320px;font-size:12px;line-height:1.6">
+  <details>
+    <summary>帮助</summary>
+    <div>版本 <span data-proto="version">v1</span></div>
+    <ul data-proto="notes">
+      <li data-entry="R1">这一版改了什么</li>
+      <li data-entry="R2">……</li>
+    </ul>
+    <div><a href="思路图.html">总体思路图</a></div>
+  </details>
+</aside>
