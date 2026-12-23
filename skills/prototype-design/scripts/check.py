@@ -121,40 +121,69 @@ VERSION = re.compile(r"^###\s*v(\d+)\s*[-—]\s*(.*)$")
 
 
 def parse_work(text):
-    sections = split_sections(text)
+    """全文扫 ### R / ### v 标题。条目和版本节写在别的节里也收进来，
+    另记下重复编号和放错位置的，供检查项报告。"""
     entries, order, versions = {}, [], []
-    lines = section(sections, "改动条目") or []
+    duplicates, r_misplaced, v_misplaced = [], [], []
+    seen_sections = set()
     current = None
-    for raw in lines:
+    vnode = None
+    section_name = None
+    fenced = False
+    for raw in text.splitlines():
         line = raw.strip()
-        m = ENTRY.match(line)
-        if m:
-            eid = m.group(1)
-            if eid not in entries:
-                entries[eid] = {"title": m.group(2).strip(), "fields": {}}
+        if line.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if line.startswith("## "):
+            section_name = line[3:].strip()
+            seen_sections.add(section_name)
+            current = None
+            vnode = None
+            continue
+        if line.startswith("### "):
+            m = ENTRY.match(line)
+            if m:
+                eid = m.group(1)
+                if eid in entries:
+                    duplicates.append(eid)
+                else:
+                    entries[eid] = {"title": m.group(2).strip(), "fields": {}}
                 order.append(eid)
-            current = eid
+                current = eid
+                vnode = None
+                if section_name != "改动条目":
+                    r_misplaced.append(eid)
+                continue
+            m = VERSION.match(line)
+            if m:
+                vnode = [int(m.group(1)), []]
+                versions.append(vnode)
+                current = None
+                if section_name != "版本与改进说明":
+                    v_misplaced.append(vnode[0])
+                continue
+            current = None
+            vnode = None
             continue
         m = FIELD.match(line)
         if m and current:
             entries[current]["fields"][m.group(1).strip()] = m.group(2).strip()
-    current = None
-    for raw in section(sections, "版本") or []:
-        line = raw.strip()
-        m = VERSION.match(line)
-        if m:
-            current = [int(m.group(1)), []]
-            versions.append(current)
             continue
-        if current is not None:
+        if vnode is not None:
             m = re.match(r"^-\s*(R\d+)\b", line)
             if m:
-                current[1].append(m.group(1))
+                vnode[1].append(m.group(1))
     return {
         "entries": entries,
         "order": order,
+        "duplicates": duplicates,
+        "r_misplaced": r_misplaced,
+        "v_misplaced": v_misplaced,
         "versions": versions,
-        "has_notdo": section(sections, "不做") is not None,
+        "has_notdo": any(n.startswith("不做") for n in seen_sections),
     }
 
 
@@ -265,6 +294,27 @@ def check_record(record_dir):
     if work["order"] and not any(r[0] == "未过" for r in rep.rows[entry_start:]):
         rep.ok("改动条目 %d 条，必做都有原话和验证点" % len(work["order"]))
 
+    # 编号唯一、条目和版本节的位置
+    for eid in sorted(set(work["duplicates"]), key=lambda e: int(e[1:])):
+        rep.fail("条目编号 %s 用了 %d 次" % (eid, work["order"].count(eid)),
+                 "编号全记录唯一。作废的条目保留编号、标明已废，新条目换新编号。")
+    if work["r_misplaced"]:
+        ids = sorted(set(work["r_misplaced"]), key=lambda e: int(e[1:]))
+        rep.fail("有 %d 条改动条目写在“改动条目”一节之外（%s）" % (len(ids), "、".join(ids[:8])),
+                 "全部移回 ## 改动条目 之下；写在别的节里，脚本和检查者都读不到。")
+    if work["v_misplaced"]:
+        nums = sorted(set(work["v_misplaced"]))
+        rep.fail("有 %d 个版本节写在“版本与改进说明”一节之外（v%s）" % (len(nums), "、v".join(str(n) for n in nums[:8])),
+                 "全部移回 ## 版本与改进说明 之下。")
+    d_ids = []
+    for row in src["decisions"]:
+        m = re.match(r"^\|\s*D(\d+)\s*\|", row.strip())
+        if m:
+            d_ids.append("D" + m.group(1))
+    for did in sorted(set(d for d in d_ids if d_ids.count(d) > 1), key=lambda e: int(e[1:])):
+        rep.fail("决定编号 %s 在决定表里用了 %d 次" % (did, d_ids.count(did)),
+                 "决定编号全表唯一；改编号时把引用它的条目一并改。")
+
     # 版本与改进说明
     if not work["versions"]:
         rep.hint("还没有版本", "输出第一版后，在“## 版本与改进说明”下加“### v1 - 日期”。")
@@ -276,6 +326,9 @@ def check_record(record_dir):
                 rep.fail("首个版本是 " + vname, "版本从 v1 开始。")
             elif num <= prev:
                 rep.fail("版本号没有递增：" + vname, "版本号取上一版加一。")
+            elif prev >= 1 and num > prev + 1:
+                rep.fail("版本号从 v%d 跳到 v%d" % (prev, num),
+                         "每输出一版加一节。缺的版本节补上；确有编号空着的，在上一版一节里写明原因。")
             prev = num
             if not refs:
                 rep.hint(vname + " 的改进说明是空的", "列出这一版做过的条目，每条“编号 标题”。")
@@ -321,6 +374,17 @@ def check_record(record_dir):
                  "把来源与决定开头的“当前版本”改成 v%d。" % work_v)
     elif work_v is not None and src["version"] is None:
         rep.hint("来源与决定没有写“当前版本”", "开头写一行“当前版本：v%d”，检查者据此知道核的是哪一版。" % work_v)
+    # 检查结果：必填"没核的"，且不能停在旧版
+    check_path = os.path.join(record_dir, CHECK_NAME)
+    if os.path.isfile(check_path):
+        check_text = read_text(check_path)
+        if "没核" not in check_text:
+            rep.fail("检查结果里没有“没核的”",
+                     "“没核的”必填：写明没来得及或没条件核的部分。一行“未发现不符”不算完成检查。")
+        check_vs = [int(n) for n in re.findall(r"v(\d+)", check_text)]
+        if check_vs and work_v is not None and max(check_vs) < work_v:
+            rep.fail("检查结果停在 v%d，原型已到 v%d" % (max(check_vs), work_v),
+                     "原型改了要重查：检查结果比原型旧就作废。重跑脚本、重走动到的区域，更新检查结果。")
     # 场景表
     scenario_path = os.path.join(record_dir, SCENARIO_NAME)
     if not os.path.isfile(scenario_path):
@@ -334,6 +398,17 @@ def check_record(record_dir):
             rep.fail("场景表里没有步骤", "主场景一行一步：谁、什么情况下、做什么、看到什么、据此定什么、落在哪一屏。")
         else:
             rep.ok("场景表 %d 步" % len(steps))
+        scen_v = None
+        for line in scenario.splitlines():
+            if line.startswith("# "):
+                m = re.search(r"v(\d+)\s*$", line)
+                if m:
+                    scen_v = int(m.group(1))
+                break
+        if (scen_v is not None and work_v is not None and scen_v < work_v
+                and not re.search(r"没[有]?动排布|无需新线框|没[有]?新线框", scenario)):
+            rep.fail("场景表停在 v%d，工作记录最新是 v%d" % (scen_v, work_v),
+                     "之后动到排布的改版，补场景行和动到区域的线框（改版只画动到的区域）；没动排布的版本，在场景表“线框”节写明一句。")
         if "<路径>" in scenario or not re.search(r"线框在哪[：:]", scenario):
             rep.hint("场景表里没有写线框在哪", "线框是做页面的输入，也是核对的基准。画好后在场景表末尾记下路径。")
 
@@ -617,6 +692,41 @@ def selftest():
     with open(os.path.join(bad_dir, SRC_NAME), "w", encoding="utf-8") as fh:
         fh.write(source)
 
+    work_dup = work.replace(
+        "### R2 日期筛选放在列表右上",
+        "### R1 重复的条目\n- 类别：默认执行\n- 确认：AI 定的\n- 为了什么：同一条要求\n"
+        "- 做什么操作、看到什么变化：同上\n- 涉及位置：#toolbar\n### R2 日期筛选放在列表右上")
+    work_skip = work.replace(
+        "### v1 - 2026-12-20\n- R1 列表默认显示最近 7 天\n- R2 日期筛选放在列表右上",
+        "### v1 - 2026-12-20\n- R1 列表默认显示最近 7 天\n- R2 日期筛选放在列表右上\n"
+        "### v3 - 2026-12-21\n- R2 日期筛选放在列表右上")
+    work_v2 = work.replace(
+        "### v1 - 2026-12-20\n- R1 列表默认显示最近 7 天\n- R2 日期筛选放在列表右上",
+        "### v1 - 2026-12-20\n- R1 列表默认显示最近 7 天\n- R2 日期筛选放在列表右上\n"
+        "### v2 - 2026-12-21\n- R2 日期筛选放在列表右上")
+    source_v2 = source.replace("当前版本：v1", "当前版本：v2")
+    work_mis = work.replace(
+        "| v1 | 待用户看 | |",
+        "| v1 | 待用户看 | |\n### v2 - 2026-12-21\n- R2 日期筛选放在列表右上")
+    scenario_stale = scenario.replace("# 场景表：自测", "# 场景表：自测 v1")
+    check_stale = "# 检查结果：自测 v1\n检查方式：非独立检查\n## 核了什么\n- 脚本全过，未发现不符。\n"
+
+    def variant(name, files):
+        path = os.path.join(tmp, name)
+        os.makedirs(path)
+        for fname, text in files:
+            with open(os.path.join(path, fname), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        return path
+
+    dup_dir = variant("dup", [(WORK_NAME, work_dup), (SRC_NAME, source)])
+    skip_dir = variant("skip", [(WORK_NAME, work_skip), (SRC_NAME, source)])
+    mis_dir = variant("mis", [(WORK_NAME, work_mis), (SRC_NAME, source_v2)])
+    stale_scen_dir = variant("stale_scen", [(WORK_NAME, work_v2), (SRC_NAME, source_v2),
+                                            (SCENARIO_NAME, scenario_stale)])
+    stale_check_dir = variant("stale_check", [(WORK_NAME, work_v2), (SRC_NAME, source_v2),
+                                              (CHECK_NAME, check_stale)])
+
     with contextlib.redirect_stdout(io.StringIO()):
         cases = [
             ("记录齐全", check_record(d), 0),
@@ -625,6 +735,11 @@ def selftest():
             ("改版无变化", check_diff(p1, p1, d), 0),
             ("必做没有原话", check_record(bad_dir), 1),
             ("缺场景表", check_record(no_scenario), 1),
+            ("条目编号重复", check_record(dup_dir), 1),
+            ("版本号跳号", check_record(skip_dir), 1),
+            ("版本节写错位置", check_record(mis_dir), 1),
+            ("场景表停在旧版", check_record(stale_scen_dir), 1),
+            ("检查结果旧且缺没核", check_record(stale_check_dir), 1),
             ("页面没有帮助角落", check_page(p3, d), 1),
             ("记录目录缺文件", check_record(os.path.join(tmp, "none")), 1),
             ("页面不存在", check_page(os.path.join(tmp, "nope.html"), d), 2),
