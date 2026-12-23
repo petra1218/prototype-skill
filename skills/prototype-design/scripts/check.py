@@ -117,7 +117,7 @@ def section(sections, keyword):
 
 FIELD = re.compile(r"^-\s*([^：:]+)[：:]\s*(.*)$")
 ENTRY = re.compile(r"^###\s*(R\d+)\b\s*(.*)$")
-VERSION = re.compile(r"^###\s*v(\d+)\s*[-—]\s*(.*)$")
+VERSION = re.compile(r"^###\s*v(\d+)\s*[-—–]\s*(.*)$")
 
 
 def parse_work(text):
