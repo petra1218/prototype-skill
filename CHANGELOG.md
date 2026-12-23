@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+### 新增
+- 依据 2026-12-20 至 12-22 真实使用（同一原型 v21–v41 共 21 版）的成效分析新增规则：检查证据写进记录目录下“检查-<日期>\”新目录，重跑走查脚本先改输出目录；检查结果“没核的”必填，一行“未发现不符”不算完成检查；连续改版每版至少跑脚本并重走动到的区域，检查结果比原型旧视为未检；改版动到排布的出新线框、场景表补行；条目编号与决定编号全记录唯一，作废条目保留编号标已废；排布、样式类改动回复前先自己看图。
+- `check.py` 六类新检查：条目编号重复、决定编号重复、条目/版本节写在规定一节之外、版本号跳号、场景表停在旧版、检查结果缺“没核的”或停在旧版。自测从 9 项扩到 14 项。
+
+### 变更
+- `check.py` 条目与版本节改为全文扫描：写在别的节里的条目和版本也能读到，另报出位置不对的；版本号解析兼容长破折号（“v26 – v30”组合节不再漏解析）。
+
 ## [0.1.0] - 2026-12-21
 
 ### 新增
@@ -17,5 +26,6 @@
 - 安装器 `install.sh`、`install.ps1`：装进 ZCode（`~/.agents/skills`）、WorkBuddy（`~/.workbuddy/skills`）等目录。
 
 ---
-[Unreleased]: https://gitcode.com/petra1218/prototype-skill/compare/v0.1.0...HEAD
+[Unreleased]: https://gitcode.com/petra1218/prototype-skill/compare/v0.2.0...HEAD
+[0.2.0]: https://gitcode.com/petra1218/prototype-skill/compare/v0.1.0...v0.2.0
 [0.1.0]: https://gitcode.com/petra1218/prototype-skill/releases/tag/v0.1.0
